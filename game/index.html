@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kebun Senja — Taman Bermain Berkebun</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #2e2118; height: 100%; }
+  body { display: flex; align-items: center; justify-content: center; min-height: 100vh; }
+  #game { display: block; width: min(100vw, calc(100vh * 1280 / 720)); height: auto; max-height: 100vh; touch-action: none; cursor: pointer; }
+  #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>
+</head>
+<body>
+<canvas id="game" width="1280" height="720" aria-label="Kebun Senja: game berkebun. Cangkul tanah, tanam benih, siram tanaman, dan panen sebelum musim berakhir."></canvas>
+<p id="status" role="status" aria-live="polite"></p>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
