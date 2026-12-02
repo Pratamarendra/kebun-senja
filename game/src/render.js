@@ -103,11 +103,17 @@ function overlayButtonRect(_label, screen) {
 // ---- gambar utama -----------------------------------------------------------
 
 export function drawGame(ctx, state) {
+  // Urutan gambar penting: langit → kebun → pelangi → rumput/Mira →
+  // teks mengambang → kupu-kupu → panel → pesan, supaya tiap lapisan
+  // menutupi yang di bawahnya secara alami (mis. Mira menutupi pelangi).
   drawSky(ctx, state);
   drawHeader(ctx, state);
   drawFence(ctx);
   drawGarden(ctx, state);
+  drawRainbow(ctx, state);
   drawGrassAndMira(ctx, state);
+  drawFloaters(ctx, state);
+  drawButterflies(ctx, state);
   drawPanel(ctx, state);
   drawMessageBar(ctx, state);
   if (state.screen === 'title') drawTitleScreen(ctx);
@@ -122,6 +128,12 @@ function drawSky(ctx, state) {
   grad.addColorStop(1, PALETTE.skyBottom);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+  // Glow matahari senja — radial gradient di sekitar matahari.
+  const glow = ctx.createRadialGradient(1180, 96, 10, 1180, 96, 180);
+  glow.addColorStop(0, 'rgba(255, 179, 71, 0.55)');
+  glow.addColorStop(1, 'rgba(255, 179, 71, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(1000, 0, 280, 276);
   // Matahari senja di kanan atas, awan-awan tipis yang bergeser per hari.
   const sunX = 1180;
   const sunY = 96;
@@ -142,6 +154,32 @@ function drawSky(ctx, state) {
     ctx.fill();
   }
   if (state.weather === 'hujan') drawRain(ctx);
+  // Golden hour (adegan panen): selimut hangat di seluruh langit.
+  if (state.goldenHour) {
+    ctx.fillStyle = 'rgba(255, 170, 60, 0.08)';
+    ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+  }
+}
+
+function drawRainbow(ctx, state) {
+  // Pelangi (adegan hujan) di celah rumput kiri bawah — digambar setelah
+  // kebun tapi sebelum Mira, supaya Mira menutupi busurnya secara alami.
+  // (Versi sebelumnya di langit kanan atas tertutup panel, tidak terlihat.)
+  if (!state.rainbow) return;
+  const rcx = 90;
+  const rcy = 720;
+  const arcs = [
+    ['rgba(217, 79, 61, 0.4)', 150],
+    ['rgba(242, 183, 5, 0.4)', 136],
+    ['rgba(77, 155, 71, 0.4)', 122],
+  ];
+  for (const [color, r] of arcs) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.arc(rcx, rcy, r, Math.PI, 0);
+    ctx.stroke();
+  }
 }
 
 function drawRain(ctx) {
@@ -164,7 +202,9 @@ function drawHeader(ctx, state) {
   ctx.fillRect(0, 66, VIEW_WIDTH, 3);
   text(ctx, '🌻', 18, 44, 30, PALETTE.ink);
   text(ctx, 'KEBUN SENJA', 56, 36, 30, PALETTE.ink, '800');
-  text(ctx, 'Taman bermain berkebun — tanam, siram, panen!', 56, 58, 13, PALETTE.inkSoft);
+  // Banner volume — selalu terlihat di semua shot (12px supaya ujungnya
+  // tidak menyentuh lingkaran koin di x=352).
+  text(ctx, '4 TANAMAN · 3 MUSIM · 21 HARI · TARGET 200 KOIN', 56, 58, 12, PALETTE.inkSoft, '700');
   // Koin dan target.
   ctx.fillStyle = PALETTE.gold;
   ctx.beginPath();
@@ -244,6 +284,15 @@ function drawPlot(ctx, state, row, col) {
   roundRect(ctx, rect.x, rect.y, rect.w, rect.h, 12);
   ctx.fill();
   ctx.stroke();
+  // Tekstur tanah deterministik: 3 titik kecil per petak.
+  ctx.fillStyle = 'rgba(0,0,0,0.12)';
+  for (let i = 0; i < 3; i += 1) {
+    const hx = (row * 7 + col * 13 + i * 29) % 97;
+    const hy = (row * 11 + col * 5 + i * 17) % 89;
+    ctx.beginPath();
+    ctx.arc(rect.x + 8 + (hx / 97) * (rect.w - 16), rect.y + 8 + (hy / 89) * (rect.h - 16), 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
   if (plot.tilled) {
     // Alur tanah yang dicangkul.
     ctx.strokeStyle = 'rgba(0,0,0,0.18)';
@@ -293,6 +342,13 @@ function drawCrop(ctx, cropId, stage, rect, wilted) {
   const dark = wilted ? '#6b4e28' : crop.leafDark;
   const fruit = wilted ? '#7a5a30' : crop.fruit;
   ctx.lineCap = 'round';
+  if (stage === 2) {
+    // Bayangan lembut di bawah tanaman yang sudah besar.
+    ctx.fillStyle = 'rgba(0,0,0,0.15)';
+    ctx.beginPath();
+    ctx.ellipse(cx, base + 4, 30, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
   if (stage === 0) {
     // Kecambah: dua daun kecil di atas batang pendek.
     ctx.strokeStyle = dark;
@@ -415,62 +471,108 @@ function drawGrassAndMira(ctx, state) {
 }
 
 function drawMira(ctx, state) {
-  const x = 92;
-  const y = 700;
+  // Posisi/skala dari adegan (state.mira) atau default pojok kiri bawah.
+  const m = state.mira ?? { x: 92, y: 700, scale: 1 };
+  ctx.save();
+  ctx.translate(m.x, m.y);
+  ctx.scale(m.scale, m.scale);
   // Bayangan.
   ctx.fillStyle = 'rgba(0,0,0,0.15)';
   ctx.beginPath();
-  ctx.ellipse(x, y + 46, 34, 8, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 46, 34, 8, 0, 0, Math.PI * 2);
   ctx.fill();
   // Kaki dan baju.
   ctx.fillStyle = '#5a3a22';
-  ctx.fillRect(x - 13, y + 22, 10, 24);
-  ctx.fillRect(x + 3, y + 22, 10, 24);
+  ctx.fillRect(-13, 22, 10, 24);
+  ctx.fillRect(3, 22, 10, 24);
   ctx.fillStyle = PALETTE.green;
-  roundRect(ctx, x - 18, y - 6, 36, 32, 8);
+  roundRect(ctx, -18, -6, 36, 32, 8);
   ctx.fill();
   // Lengan memegang gembor.
   ctx.strokeStyle = PALETTE.greenDark;
   ctx.lineWidth = 7;
   ctx.beginPath();
-  ctx.moveTo(x + 14, y + 4);
-  ctx.lineTo(x + 34, y + 12);
+  ctx.moveTo(14, 4);
+  ctx.lineTo(34, 12);
   ctx.stroke();
   // Gembor biru di tangan — "watering can in hand".
   ctx.fillStyle = PALETTE.blue;
-  roundRect(ctx, x + 30, y + 2, 30, 18, 5);
+  roundRect(ctx, 30, 2, 30, 18, 5);
   ctx.fill();
   ctx.fillStyle = '#2f7fb0';
-  ctx.fillRect(x + 56, y + 6, 14, 6);
+  ctx.fillRect(56, 6, 14, 6);
   ctx.fillStyle = '#7cc4ec';
   ctx.beginPath();
-  ctx.arc(x + 72, y + 12, 5, 0, Math.PI * 2);
+  ctx.arc(72, 12, 5, 0, Math.PI * 2);
   ctx.fill();
   // Tetesan air saat perkakas Siram aktif.
   if (state.tool === 'water') {
     ctx.fillStyle = 'rgba(90,180,235,0.95)';
     for (const [dx, dy] of [[78, 26], [86, 34], [72, 38]]) {
       ctx.beginPath();
-      ctx.arc(x + dx, y + dy, 3.5, 0, Math.PI * 2);
+      ctx.arc(dx, dy, 3.5, 0, Math.PI * 2);
       ctx.fill();
     }
   }
   // Kepala dan topi jerami.
   ctx.fillStyle = '#f2c79b';
   ctx.beginPath();
-  ctx.arc(x, y - 16, 13, 0, Math.PI * 2);
+  ctx.arc(0, -16, 13, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = '#e8b96f';
   ctx.beginPath();
-  ctx.ellipse(x, y - 24, 26, 7, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, -24, 26, 7, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = '#d9a44f';
   ctx.beginPath();
-  ctx.arc(x, y - 26, 11, Math.PI, 0);
+  ctx.arc(0, -26, 11, Math.PI, 0);
   ctx.fill();
-  text(ctx, 'Mira si Tukang Kebun', x + 84, y - 8, 14, PALETTE.ink, '700');
+  text(ctx, 'Mira si Tukang Kebun', 84, -8, 14, PALETTE.ink, '700');
   const toolName = TOOLS.find((t) => t.id === state.tool)?.name ?? '';
-  text(ctx, state.tool === 'water' ? 'menyiram 💧' : `memegang ${toolName}`, x + 84, y + 12, 13, PALETTE.inkSoft);
+  text(ctx, state.tool === 'water' ? 'menyiram 💧' : `memegang ${toolName}`, 84, 12, 13, PALETTE.inkSoft);
+  ctx.restore();
+}
+
+function drawFloaters(ctx, state) {
+  // Teks feedback mengambang (deterministik, dari adegan): tebal dengan
+  // bayangan offset supaya terbaca di atas langit/rumput.
+  const floaters = state.floaters ?? [];
+  for (const f of floaters) {
+    ctx.save();
+    ctx.font = '800 28px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.shadowColor = 'rgba(74, 50, 32, 0.5)';
+    ctx.shadowOffsetX = 2;
+    ctx.shadowOffsetY = 2;
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = f.color;
+    ctx.fillText(f.text, f.x, f.y);
+    ctx.restore();
+  }
+}
+
+function drawButterflies(ctx, state) {
+  // Dua kupu-kupu di rumput — posisi deterministik dari hari; tidak ada
+  // saat hujan. Dijauhkan dari Mira (x~200) dan teks mengambang (y=600).
+  if (state.weather === 'hujan') return;
+  const spots = [
+    [70 + state.day * 10, 680, '#f08a24'],
+    [750 - state.day * 10, 680, '#9b7ede'],
+  ];
+  for (const [bx, by, color] of spots) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.ellipse(bx - 6, by, 7, 5, -0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(bx + 6, by, 7, 5, 0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#4a3220';
+    ctx.beginPath();
+    ctx.ellipse(bx, by, 2.5, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
 function drawPanel(ctx, state) {

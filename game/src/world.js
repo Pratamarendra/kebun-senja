@@ -51,6 +51,13 @@ export function freshState(rng) {
     stats: { planted: 0, watered: 0, harvested: 0, earned: 0 },
     result: null, // { won, coins } saat permainan selesai
     seasonNote: '',
+    // Bidang adegan untuk screenshot (diisi shots.js, dibaca render.js):
+    // floaters = teks feedback, mira = posisi/skala Mira, rainbow/goldenHour
+    // = efek suasana. Default-nya kosong agar permainan normal bersih.
+    floaters: [], // [{x, y, text, color}] teks feedback mengambang (deterministik, untuk screenshot)
+    mira: null, // {x, y, scale} posisi/skala Mira per adegan; null = default
+    rainbow: false, // tampilkan pelangi (adegan hujan)
+    goldenHour: false, // selimut hangat golden hour (adegan panen)
   };
   return state;
 }
