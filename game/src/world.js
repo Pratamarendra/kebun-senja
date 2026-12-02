@@ -1,232 +1,294 @@
-// Kebun Senja — the garden simulation. No drawing here, only rules:
-// till, plant, water, harvest, sell, weather, seasons and the day cycle.
-// Water and tilled soil carry between days; a plant grows at the end of
-// a day only when its plot is wet enough, and withers after two dry days.
+// Kebun Senja — world.js
+// Model permainan dan semua aturannya: petak, tanaman, air, cuaca, musim,
+// koin, dan keranjang panen. Tidak ada gambar di sini — file ini hanya
+// mengubah state, dan render.js yang menggambarkannya.
+//
+// Satu petak:
+//   { tilled, crop, moisture, dryDays, wilted }
+//   crop = null | { id, age }
+//   moisture 0..2 bertahan antar hari; tanaman tumbuh hanya saat basah.
+//   dryDays menghitung hari kering berturut-turut; layu setelah 2 hari.
+
 import {
-  CROPS, CROP_ORDER, SEASONS, DAYS_PER_SEASON, SEASON_COUNT, GOAL_COINS,
-  START_COINS, START_SEEDS, WEATHER, WATER_NEED, WATER_PER_CAN, WITHER_DAYS,
-  PLOT_COUNT, BEDS,
+  BED_COLS,
+  BED_ROWS,
+  CROPS,
+  CROP_ORDER,
+  DAYS_PER_SEASON,
+  GOAL_COINS,
+  MAX_MOISTURE,
+  SEASON_COUNT,
+  START_COINS,
+  START_SEEDS,
+  WILT_AFTER_DRY_DAYS,
+  isBonusCrop,
+  sellValue,
 } from './config.js';
-import { makeRng, pick } from './random.js';
+import { rollWeather } from './random.js';
 
-export const SCREEN_TITLE = 'title';
-export const SCREEN_PLAY = 'play';
-export const SCREEN_DAYEND = 'dayend';
-export const SCREEN_SEASONEND = 'seasonend';
-export const SCREEN_GAMEOVER = 'gameover';
+export const PLOT_COUNT = BED_ROWS * BED_COLS;
 
-/** A fresh plot: untilled, empty, dry. */
-export function newPlot() {
-  return { tilled: false, crop: null, growth: 0, water: 0, dryDays: 0, withered: false, born: 0 };
+export function emptyPlot() {
+  return { tilled: false, crop: null, moisture: 0, dryDays: 0, wilted: false };
 }
 
-/** A fresh world. `seed` drives the weather rolls. */
-export function newWorld(seed) {
-  const rng = makeRng(seed || 20261202);
-  const plots = [];
-  for (let i = 0; i < PLOT_COUNT; i++) plots.push(newPlot());
-  return {
-    rng, seed: seed || 20261202,
-    screen: SCREEN_TITLE,
-    day: 1, seasonIndex: 0,
+export function freshState(rng) {
+  const firstWeather = rollWeather(rng);
+  const state = {
+    screen: 'title', // title | play | help | season | over
+    season: 0,
+    day: 1,
     coins: START_COINS,
+    weather: firstWeather,
+    tomorrow: rollWeather(rng),
+    tool: 'water',
+    seed: 'selada',
     seeds: { ...START_SEEDS },
-    harvest: { lettuce: 0, carrot: 0, tomato: 0, sunflower: 0 },
-    sold: { lettuce: 0, carrot: 0, tomato: 0, sunflower: 0 },
-    tool: 'water', selectedCrop: 'lettuce',
-    plots,
-    weather: 'sunny', forecast: 'cloudy',
-    message: 'Selamat datang di Kebun Senja! Cangkul tanah, tanam benih, siram setiap hari.',
-    daySummary: null,
-    seasonSummary: null,
-    earnedToday: 0, harvestedToday: 0, grownToday: 0,
-    best: 0,
-    particles: [],
-    hoverPlot: -1, mouseX: 0, mouseY: 0,
-    time: 0,
+    basket: { selada: 0, wortel: 0, tomat: 0, bunga: 0 },
+    plots: Array.from({ length: PLOT_COUNT }, () => emptyPlot()),
+    message: 'Selamat datang di Kebun Senja! Klik "Mulai Berkebun" untuk mulai.',
+    hover: null, // { row, col } petak di bawah kursor
+    stats: { planted: 0, watered: 0, harvested: 0, earned: 0 },
+    result: null, // { won, coins } saat permainan selesai
+    seasonNote: '',
   };
+  return state;
 }
 
-export function seasonOf(world) { return SEASONS[world.seasonIndex]; }
-export function dayInSeason(world) { return ((world.day - 1) % DAYS_PER_SEASON) + 1; }
-export function totalDays() { return DAYS_PER_SEASON * SEASON_COUNT; }
-export function isLastDay(world) { return world.day >= totalDays(); }
-
-/** Plot `i`'s rectangle on the 1280x720 field. Plots live in 4 beds
- * (2x2), each bed 3 columns x 2 rows; `i` runs bed by bed. */
-export function plotRect(i) {
-  const bed = Math.floor(i / 6);
-  const local = i % 6;
-  const col = local % 3;
-  const row = Math.floor(local / 3);
-  const bedCol = bed % 2;
-  const bedRow = Math.floor(bed / 2);
-  const bedX = BEDS.originX + bedCol * (BEDS.cols * BEDS.plotW + (BEDS.cols - 1) * BEDS.gapX + BEDS.bedGapX);
-  const bedY = BEDS.originY + bedRow * (BEDS.rows * BEDS.plotH + (BEDS.rows - 1) * BEDS.gapY + BEDS.bedGapY);
-  return {
-    x: bedX + col * (BEDS.plotW + BEDS.gapX),
-    y: bedY + row * (BEDS.plotH + BEDS.gapY),
-    w: BEDS.plotW, h: BEDS.plotH,
-  };
+export function plotAt(state, row, col) {
+  return state.plots[row * BED_COLS + col];
 }
 
-/** Growth stage 0-3 of a planted plot (3 = mature, ready to harvest). */
-export function growthStage(plot) {
-  if (!plot.crop) return -1;
-  const crop = CROPS[plot.crop];
-  if (plot.growth >= crop.days) return 3;
-  return Math.min(2, Math.floor((plot.growth / crop.days) * 3));
+export function plotIndex(row, col) {
+  return row * BED_COLS + col;
 }
 
 export function isMature(plot) {
-  return !!plot.crop && plot.growth >= CROPS[plot.crop].days;
+  if (!plot.crop) return false;
+  return plot.crop.age >= CROPS[plot.crop.id].growDays;
 }
 
-/** Sell price of one crop, doubled when it is the current season's bonus. */
-export function sellPrice(world, cropId) {
-  const base = CROPS[cropId].sell;
-  return seasonOf(world).bonusCrop === cropId ? base * 2 : base;
+export function growthStage(plot) {
+  if (!plot.crop) return -1;
+  const crop = CROPS[plot.crop.id];
+  const ratio = plot.crop.age / crop.growDays;
+  if (ratio >= 1) return 2;
+  if (ratio >= 0.45) return 1;
+  return 0;
 }
 
-/** Coins earned from selling one harvested crop. */
-function burst(world, x, y, text, color) {
-  world.particles.push({ x, y, text, color, life: 1 });
+export function basketTotal(state) {
+  return CROP_ORDER.reduce((sum, id) => sum + state.basket[id], 0);
 }
 
-/** Apply the selected tool to plot `i`. Returns true when something happened. */
-export function useTool(world, i) {
-  const plot = world.plots[i];
-  const rect = plotRect(i);
-  const cx = rect.x + rect.w / 2;
-  const cy = rect.y + rect.h / 2;
-  if (world.tool === 'hoe') {
-    if (plot.crop) { world.message = 'Tanaman masih tumbuh di sini — panen dulu sebelum mencangkul.'; return false; }
-    if (plot.tilled) { world.message = 'Tanah ini sudah dicangkul.'; return false; }
-    plot.tilled = true;
-    burst(world, cx, cy, '⛏️', '#8a6d4f');
-    world.message = 'Tanah dicangkul. Sekarang tanam benih di petak ini.';
-    return true;
-  }
-  if (world.tool === 'seed') {
-    if (!plot.tilled) { world.message = 'Cangkul dulu petak ini sebelum menanam.'; return false; }
-    if (plot.crop) { world.message = 'Petak ini sudah ditanami.'; return false; }
-    const crop = world.selectedCrop;
-    if (world.seeds[crop] <= 0) { world.message = `Benih ${CROPS[crop].name} habis — beli di toko benih.`; return false; }
-    world.seeds[crop]--;
-    plot.crop = crop; plot.growth = 0; plot.dryDays = 0; plot.withered = false; plot.born = world.day;
-    burst(world, cx, cy, '🌱', '#5fbf4a');
-    world.message = `${CROPS[crop].name} ditanam — siram setiap hari supaya tumbuh ${CROPS[crop].days} hari.`;
-    return true;
-  }
-  if (world.tool === 'water') {
-    if (!plot.tilled && !plot.crop) { world.message = 'Tidak ada yang perlu disiram di sini.'; return false; }
-    if (plot.water >= 100) { world.message = 'Tanah ini sudah basah kuyup.'; return false; }
-    plot.water = Math.min(100, plot.water + WATER_PER_CAN);
+export function basketValue(state) {
+  return CROP_ORDER.reduce((sum, id) => sum + state.basket[id] * sellValue(state, id), 0);
+}
+
+// ---- aksi pemain pada satu petak -------------------------------------------
+
+export function useToolOnPlot(state, row, col) {
+  const plot = plotAt(state, row, col);
+  if (!plot) return;
+  if (state.tool === 'hoe') return hoePlot(state, plot);
+  if (state.tool === 'seed') return plantSeed(state, plot);
+  if (state.tool === 'water') return waterPlot(state, plot);
+  if (state.tool === 'harvest') return harvestPlot(state, plot);
+}
+
+function hoePlot(state, plot) {
+  if (plot.wilted) {
+    plot.wilted = false;
+    plot.crop = null;
     plot.dryDays = 0;
-    burst(world, cx, cy, '💧', '#4fc3f7');
-    world.message = plot.crop ? `${CROPS[plot.crop].name} disiram — airnya bertahan sampai besok.` : 'Tanah disiram.';
-    return true;
-  }
-  if (world.tool === 'harvest') {
-    if (!plot.crop) { world.message = 'Tidak ada tanaman di petak ini.'; return false; }
-    if (!isMature(plot)) { world.message = `${CROPS[plot.crop].name} belum matang — tunggu ${CROPS[plot.crop].days - plot.growth} hari lagi.`; return false; }
-    const crop = plot.crop;
-    world.harvest[crop]++;
-    world.harvestedToday++;
-    plot.crop = null; plot.growth = 0; plot.withered = false; plot.dryDays = 0;
-    burst(world, cx, cy, `+1 ${CROPS[crop].emoji}`, '#f2b705');
-    world.message = `${CROPS[crop].name} dipanen! Jual di pasar (tombol Jual Panen) seharga ${sellPrice(world, crop)} koin${seasonOf(world).bonusCrop === crop ? ' — BONUS MUSIM x2!' : ''}.`;
-    return true;
-  }
-  return false;
-}
-
-/** Buy one seed of `cropId` when the player can afford it. */
-export function buySeed(world, cropId) {
-  const crop = CROPS[cropId];
-  if (world.coins < crop.seedCost) { world.message = `Koin tidak cukup untuk benih ${crop.name} (${crop.seedCost} koin).`; return false; }
-  world.coins -= crop.seedCost;
-  world.seeds[cropId]++;
-  world.selectedCrop = cropId;
-  world.message = `Beli 1 benih ${crop.name} (${crop.seedCost} koin).`;
-  return true;
-}
-
-/** Sell everything in the harvest basket. */
-export function sellHarvest(world) {
-  let total = 0; let count = 0;
-  for (const id of CROP_ORDER) {
-    const n = world.harvest[id];
-    if (n > 0) { total += n * sellPrice(world, id); count += n; world.sold[id] += n; world.harvest[id] = 0; }
-  }
-  if (count === 0) { world.message = 'Keranjang panen kosong — panen dulu tanaman yang sudah matang.'; return false; }
-  world.coins += total;
-  world.earnedToday += total;
-  world.message = `Terjual ${count} hasil panen — dapat ${total} koin!`;
-  return true;
-}
-
-/** Roll tomorrow's weather from the seeded rng. */
-function rollWeather(world) {
-  const r = world.rng();
-  if (r < WEATHER.sunny.chance) return 'sunny';
-  if (r < WEATHER.sunny.chance + WEATHER.cloudy.chance) return 'cloudy';
-  return 'rain';
-}
-
-/** End the day: plants grow when wet, soil dries, weather changes. */
-export function endDay(world) {
-  let grown = 0; let withered = 0;
-  const w = WEATHER[world.weather];
-  for (const plot of world.plots) {
-    if (!plot.crop) {
-      // Bare tilled soil still dries out.
-      plot.water = Math.max(0, plot.water - w.dry);
-      continue;
-    }
-    if (w.rain > 0) plot.water = Math.min(100, plot.water + w.rain);
-    if (plot.water >= WATER_NEED) {
-      plot.growth++;
-      grown++;
-      plot.dryDays = 0;
-    } else {
-      plot.dryDays++;
-      if (plot.dryDays >= WITHER_DAYS) {
-        plot.withered = true;
-        withered++;
-      }
-    }
-    plot.water = Math.max(0, plot.water - w.dry);
-  }
-  world.grownToday = grown;
-  const earned = world.earnedToday;
-  const harvested = world.harvestedToday;
-  world.daySummary = {
-    day: world.day, season: seasonOf(world).name, weather: WEATHER[world.weather].name,
-    grown, withered, harvested, earned,
-    nextWeather: WEATHER[world.forecast].name,
-  };
-  world.earnedToday = 0; world.harvestedToday = 0;
-  if (isLastDay(world)) {
-    world.seasonSummary = { coins: world.coins, goal: GOAL_COINS, won: world.coins >= GOAL_COINS };
-    world.screen = SCREEN_GAMEOVER;
+    state.message = 'Tanaman layu dibersihkan. Petak siap ditanami lagi.';
     return;
   }
-  world.day++;
-  if (dayInSeason(world) === 1) {
-    world.seasonIndex++;
-    world.seasonSummary = { coins: world.coins, goal: GOAL_COINS, season: seasonOf(world).name };
-    world.screen = SCREEN_SEASONEND;
-  } else {
-    world.screen = SCREEN_DAYEND;
+  if (plot.crop) {
+    state.message = 'Petak ini sudah ada tanamannya — cangkul tidak bisa dipakai di sini.';
+    return;
   }
-  world.weather = world.forecast;
-  world.forecast = rollWeather(world);
+  if (plot.tilled) {
+    state.message = 'Petak ini sudah dicangkul. Sekarang tanam benih di petak ini.';
+    return;
+  }
+  plot.tilled = true;
+  plot.moisture = 0;
+  state.message = 'Tanah dicangkul. Sekarang tanam benih di petak ini.';
 }
 
-/** Advance one animation step (particles, clock). */
-export function step(world, dt) {
-  world.time += dt;
-  for (const p of world.particles) p.life -= dt * 0.9;
-  world.particles = world.particles.filter((p) => p.life > 0);
+function plantSeed(state, plot) {
+  const crop = CROPS[state.seed];
+  if (!plot.tilled) {
+    state.message = 'Cangkul dulu petak ini (perkakas 1) sebelum menanam.';
+    return;
+  }
+  if (plot.crop) {
+    state.message = `${crop.name} tidak bisa ditanam — petak ini sudah terisi.`;
+    return;
+  }
+  if (state.seeds[state.seed] <= 0) {
+    state.message = `Benih ${crop.name} habis! Beli di Toko Benih (klik barisnya).`;
+    return;
+  }
+  state.seeds[state.seed] -= 1;
+  plot.crop = { id: state.seed, age: 0 };
+  plot.moisture = 0;
+  plot.dryDays = 0;
+  plot.wilted = false;
+  state.stats.planted += 1;
+  state.message = `${crop.name} ditanam — siram setiap hari supaya tumbuh ${crop.growDays} hari.`;
+}
+
+function waterPlot(state, plot) {
+  if (!plot.tilled) {
+    state.message = 'Tidak ada yang disiram di sini — cangkul dan tanam dulu.';
+    return;
+  }
+  if (!plot.crop) {
+    state.message = 'Petak kosong disiram — tanahnya jadi lembap untuk benih nanti.';
+    plot.moisture = MAX_MOISTURE;
+    return;
+  }
+  if (plot.moisture >= MAX_MOISTURE) {
+    state.message = 'Tanah ini sudah basah kuyup. Siram lagi besok.';
+    return;
+  }
+  plot.moisture = MAX_MOISTURE;
+  plot.dryDays = 0;
+  state.stats.watered += 1;
+  const crop = CROPS[plot.crop.id];
+  state.message = isMature(plot)
+    ? `${crop.name} sudah matang — panen dengan perkakas Panen (4)!`
+    : `${crop.name} disiram 💧 Air bertahan antar hari.`;
+}
+
+function harvestPlot(state, plot) {
+  if (!plot.crop) {
+    state.message = 'Tidak ada tanaman untuk dipanen di petak ini.';
+    return;
+  }
+  if (plot.wilted) {
+    state.message = 'Tanaman ini sudah layu — bersihkan dengan Cangkul (1).';
+    return;
+  }
+  if (!isMature(plot)) {
+    const crop = CROPS[plot.crop.id];
+    const left = crop.growDays - plot.crop.age;
+    state.message = `${crop.name} belum matang — ${left} hari lagi. Siram terus ya!`;
+    return;
+  }
+  const crop = CROPS[plot.crop.id];
+  state.basket[plot.crop.id] += 1;
+  state.stats.harvested += 1;
+  plot.crop = null;
+  plot.dryDays = 0;
+  plot.moisture = Math.max(0, plot.moisture - 1);
+  state.message = `${crop.name} dipanen! Jual di Keranjang Panen untuk dapat koin.`;
+}
+
+// ---- toko benih dan jual panen --------------------------------------------
+
+export function buySeed(state, cropId) {
+  const crop = CROPS[cropId];
+  if (state.coins < crop.seedCost) {
+    state.message = `Koin kurang untuk benih ${crop.name} (${crop.seedCost} koin). Jual panen dulu!`;
+    return false;
+  }
+  state.coins -= crop.seedCost;
+  state.seeds[cropId] += 1;
+  state.seed = cropId;
+  state.message = `Beli 1 benih ${crop.name} (${crop.seedCost} koin). Benih ${crop.name} terpilih.`;
+  return true;
+}
+
+export function sellBasket(state) {
+  const total = basketTotal(state);
+  if (total === 0) {
+    state.message = 'Keranjang masih kosong — panen tanaman matang dulu.';
+    return 0;
+  }
+  const value = basketValue(state);
+  state.coins += value;
+  state.stats.earned += value;
+  const parts = CROP_ORDER.filter((id) => state.basket[id] > 0)
+    .map((id) => `${state.basket[id]}× ${CROPS[id].name}`)
+    .join(', ');
+  state.basket = { selada: 0, wortel: 0, tomat: 0, bunga: 0 };
+  state.message = `Panen terjual: ${parts} — dapat ${value} koin! (${state.coins}/${GOAL_COINS})`;
+  return value;
+}
+
+// ---- pergantian hari --------------------------------------------------------
+
+// Satu hari berlalu: tanaman tumbuh kalau tanahnya basah, layu kalau kering
+// dua hari berturut-turut, lalu cuaca besok ditentukan.
+export function endDay(state, rng) {
+  if (state.screen !== 'play') return;
+  const raining = state.weather === 'hujan';
+  for (const plot of state.plots) {
+    if (!plot.tilled) continue;
+    if (raining) plot.moisture = MAX_MOISTURE;
+    if (!plot.crop || plot.wilted) continue;
+    if (plot.moisture > 0) {
+      plot.crop.age = Math.min(plot.crop.age + 1, CROPS[plot.crop.id].growDays);
+      plot.moisture -= 1;
+      plot.dryDays = 0;
+    } else {
+      plot.dryDays += 1;
+      if (plot.dryDays >= WILT_AFTER_DRY_DAYS) {
+        plot.wilted = true;
+      }
+    }
+  }
+  state.weather = state.tomorrow;
+  state.tomorrow = rollWeather(rng);
+  if (state.day < DAYS_PER_SEASON) {
+    state.day += 1;
+    state.message = raining
+      ? `Hujan semalam menyiram semua petak gratis! Hari ke-${state.day} musim ${seasonName(state)}.`
+      : `Hari ke-${state.day} musim ${seasonName(state)} — siram yang masih kering!`;
+    return;
+  }
+  // Musim selesai: lanjut ke musim berikut, atau permainan berakhir.
+  if (state.season < SEASON_COUNT - 1) {
+    state.season += 1;
+    state.day = 1;
+    state.screen = 'season';
+    const bonus = CROPS[seasonBonus(state)];
+    state.seasonNote = `Musim baru dimulai — tanaman bonus musim ini: ${bonus.emoji} ${bonus.name} (jual 2x lipat!).`;
+    state.message = state.seasonNote;
+    return;
+  }
+  state.screen = 'over';
+  const won = state.coins >= GOAL_COINS;
+  state.result = { won, coins: state.coins };
+  state.message = won
+    ? `Target tercapai! ${state.coins} koin dalam 21 hari. Kebun Senja panen raya!`
+    : `Waktu habis — ${state.coins} dari ${GOAL_COINS} koin. Coba lagi, Mira!`;
+}
+
+export function seasonName(state) {
+  return ['Semi', 'Panas', 'Gugur'][state.season] ?? 'Semi';
+}
+
+export function seasonBonus(state) {
+  return ['selada', 'wortel', 'bunga'][state.season] ?? 'selada';
+}
+
+export function startPlaying(state) {
+  state.screen = 'play';
+  state.message = 'Hari ke-1 Musim Semi — cangkul petak, tanam benih, lalu siram!';
+}
+
+export function dismissSeason(state) {
+  state.screen = 'play';
+  state.message = `Hari ke-1 musim ${seasonName(state)} — ${state.seasonNote}`;
+}
+
+export function restartGame(state, rng) {
+  const fresh = freshState(rng);
+  Object.assign(state, fresh);
+  state.screen = 'play';
+  state.message = 'Kebun baru dimulai! Cangkul, tanam, siram, panen — target 200 koin.';
 }

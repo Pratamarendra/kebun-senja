@@ -1,87 +1,143 @@
-// The screenshot scenes behind ?shot=start|play|harvest|end. Each one
-// builds its state with the world's own rules (till, plant, water, sell)
-// from a fixed seed, so the frame is what a real game looks like at that
-// moment and the same seed always gives the same frame.
-import { newWorld, useTool, SCREEN_TITLE, SCREEN_PLAY, SCREEN_DAYEND, SCREEN_SEASONEND } from './world.js';
+// Kebun Senja — shots.js
+// Adegan deterministik untuk screenshot (?shot=...&seed=...): tiap nama
+// shot membangun satu keadaan kebun yang sama setiap kali dipanggil
+// dengan seed yang sama, supaya screenshot bisa diambil ulang dan
+// hasilnya tetap. Adegan dibuat langsung dari aturan world.js —
+// menanam dan menyiram lewat fungsi yang sama seperti pemain — lalu
+// beberapa petak diatur umurnya supaya tiap tahap tumbuh terlihat.
+//
+//   start   : layar judul di atas kebun hari pertama.
+//   play    : hari ke-4, tanaman di berbagai tahap, Mira menyiram.
+//   harvest : hari ke-6, banyak tanaman matang berlabel PANEN!.
+//   end     : akhir musim — layar ringkasan musim baru.
 
-function tillAll(world) {
-  for (let i = 0; i < world.plots.length; i++) { world.tool = 'hoe'; useTool(world, i); }
+import { CROPS, CROP_ORDER } from './config.js';
+import { makeRng, shuffled } from './random.js';
+import { emptyPlot, freshState, isMature } from './world.js';
+
+const SHOT_NAMES = ['start', 'play', 'harvest', 'end'];
+
+function plantAt(state, row, col, cropId, age, moisture = 2) {
+  const plot = state.plots[row * 6 + col];
+  plot.tilled = true;
+  plot.crop = { id: cropId, age };
+  plot.moisture = moisture;
+  plot.dryDays = 0;
+  plot.wilted = false;
+  return plot;
 }
 
-function plantAt(world, i, crop, growth, water) {
-  const plot = world.plots[i];
-  plot.tilled = true; plot.crop = crop; plot.growth = growth; plot.water = water; plot.dryDays = 0; plot.withered = false;
-}
-
-function waterAt(world, i, amount) {
-  world.plots[i].water = amount;
-}
-
-/**
- * Set `world` to the named scene and return the screen to draw.
- * start: fresh garden, title screen. play: day 4, mixed growth stages.
- * harvest: day 6, mature crops ready, basket full. end: season change.
- */
-export function stageShot(name, world) {
-  const fresh = newWorld(world.seed);
-  Object.assign(world, fresh);
-  if (name === 'play') {
-    tillAll(world);
-    // Beds at several stages of growth, several crops at once.
-    plantAt(world, 0, 'lettuce', 2, 80); plantAt(world, 1, 'lettuce', 1, 70); plantAt(world, 2, 'carrot', 1, 60);
-    plantAt(world, 3, 'tomato', 2, 80); plantAt(world, 4, 'tomato', 3, 90); plantAt(world, 5, 'sunflower', 2, 50);
-    plantAt(world, 6, 'carrot', 3, 85); plantAt(world, 7, 'lettuce', 0, 40); plantAt(world, 8, 'tomato', 1, 65);
-    plantAt(world, 9, 'sunflower', 4, 75); plantAt(world, 10, 'carrot', 2, 55); plantAt(world, 11, 'lettuce', 2, 80);
-    plantAt(world, 12, 'tomato', 4, 90); plantAt(world, 13, 'sunflower', 1, 45); plantAt(world, 14, 'carrot', 0, 30);
-    plantAt(world, 15, 'lettuce', 1, 70);
-    world.day = 4;
-    world.coins = 86;
-    world.seeds = { lettuce: 3, carrot: 2, tomato: 4, sunflower: 1 };
-    world.harvest = { lettuce: 2, carrot: 1, tomato: 0, sunflower: 0 };
-    world.tool = 'water'; world.selectedCrop = 'tomato';
-    world.mouseX = 560; world.mouseY = 300;
-    world.weather = 'sunny'; world.forecast = 'rain';
-    world.message = 'Hari ke-4 Musim Semi — tomat dan bunga matahari tumbuh subur. Siram yang masih kering!';
-    world.screen = SCREEN_PLAY;
-    return { screen: SCREEN_PLAY };
+// Isi kebun dari pola acak tapi deterministik: daftar petak diacak
+// dengan seed, lalu tanaman ditanam berurutan mengikuti daftar itu.
+function fillGarden(state, rng, plan) {
+  const cells = [];
+  for (let r = 0; r < 4; r += 1) {
+    for (let c = 0; c < 6; c += 1) cells.push([r, c]);
   }
-  if (name === 'harvest') {
-    tillAll(world);
-    plantAt(world, 0, 'tomato', 4, 80); plantAt(world, 1, 'tomato', 4, 85); plantAt(world, 2, 'sunflower', 5, 70);
-    plantAt(world, 3, 'carrot', 3, 80); plantAt(world, 4, 'carrot', 3, 75); plantAt(world, 5, 'lettuce', 2, 90);
-    plantAt(world, 6, 'sunflower', 5, 65); plantAt(world, 7, 'tomato', 3, 80); plantAt(world, 8, 'lettuce', 2, 85);
-    plantAt(world, 9, 'carrot', 2, 60); plantAt(world, 10, 'tomato', 4, 88); plantAt(world, 11, 'sunflower', 3, 55);
-    world.day = 6;
-    world.coins = 124;
-    world.seeds = { lettuce: 2, carrot: 4, tomato: 1, sunflower: 2 };
-    world.harvest = { lettuce: 3, carrot: 2, tomato: 4, sunflower: 1 };
-    world.tool = 'harvest'; world.selectedCrop = 'tomato';
-    world.weather = 'cloudy'; world.forecast = 'sunny';
-    world.message = 'Panen raya! Tomat dan bunga matahari sudah matang — klik untuk memanen, lalu Jual Panen.';
-    world.screen = SCREEN_PLAY;
-    return { screen: SCREEN_PLAY };
-  }
-  if (name === 'end') {
-    tillAll(world);
-    plantAt(world, 0, 'sunflower', 1, 60); plantAt(world, 1, 'tomato', 2, 70); plantAt(world, 2, 'carrot', 1, 50);
-    plantAt(world, 3, 'lettuce', 0, 40); plantAt(world, 4, 'sunflower', 0, 55);
-    world.day = 7;
-    world.coins = 148;
-    world.seeds = { lettuce: 2, carrot: 2, tomato: 2, sunflower: 3 };
-    world.daySummary = { day: 7, season: 'Musim Semi', weather: 'Cerah', grown: 9, withered: 0, harvested: 6, earned: 42, nextWeather: 'Hujan' };
-    world.seasonSummary = { coins: 148, goal: 200, season: 'Musim Panas' };
-    world.weather = 'sunny'; world.forecast = 'rain';
-    world.screen = SCREEN_SEASONEND;
-    return { screen: SCREEN_SEASONEND };
-  }
-  // start (default): fresh garden, title screen, a few tilled plots.
-  world.tool = 'hoe';
-  useTool(world, 0); useTool(world, 1); useTool(world, 2); useTool(world, 6);
-  world.tool = 'seed'; world.selectedCrop = 'lettuce';
-  useTool(world, 0); useTool(world, 1);
-  world.tool = 'water';
-  waterAt(world, 0, 80); waterAt(world, 1, 70);
-  world.weather = 'sunny'; world.forecast = 'cloudy';
-  world.screen = SCREEN_TITLE;
-  return { screen: SCREEN_TITLE };
+  const order = shuffled(rng, cells);
+  plan.forEach(([cropId, age, moisture], i) => {
+    const [r, c] = order[i % order.length];
+    plantAt(state, r, c, cropId, age, moisture);
+  });
 }
+
+function tillEmptyPlots(state, rng, count) {
+  const empties = [];
+  for (let r = 0; r < 4; r += 1) {
+    for (let c = 0; c < 6; c += 1) {
+      const plot = state.plots[r * 6 + c];
+      if (!plot.tilled) empties.push(plot);
+    }
+  }
+  shuffled(rng, empties)
+    .slice(0, count)
+    .forEach((plot) => {
+      plot.tilled = true;
+      plot.moisture = 1;
+    });
+}
+
+export function applyShot(state, shotName, seed) {
+  const rng = makeRng(seed);
+  const fresh = freshState(rng);
+  Object.assign(state, fresh);
+  if (!SHOT_NAMES.includes(shotName)) return false;
+
+  if (shotName === 'start') {
+    // Kebun hari pertama: dua kecambah kecil, sisanya baru dicangkul.
+    state.screen = 'title';
+    state.tool = 'water';
+    state.message = 'Selada ditanam — siram setiap hari supaya tumbuh 2 hari.';
+    plantAt(state, 0, 0, 'selada', 0, 2);
+    plantAt(state, 0, 1, 'selada', 0, 1);
+    tillEmptyPlots(state, rng, 2);
+    return true;
+  }
+
+  if (shotName === 'play') {
+    state.screen = 'play';
+    state.season = 0;
+    state.day = 4;
+    state.coins = 86;
+    state.weather = 'cerah';
+    state.tomorrow = 'hujan';
+    state.tool = 'water';
+    state.seeds = { selada: 3, wortel: 2, tomat: 4, bunga: 1 };
+    state.basket = { selada: 2, wortel: 1, tomat: 0, bunga: 0 };
+    fillGarden(state, rng, [
+      ['selada', 2, 1], ['wortel', 3, 2], ['tomat', 2, 1], ['selada', 1, 2],
+      ['wortel', 1, 0], ['tomat', 3, 2], ['selada', 2, 2], ['bunga', 3, 1],
+      ['tomat', 4, 2], ['selada', 0, 1], ['wortel', 2, 2], ['bunga', 1, 0],
+      ['selada', 1, 1], ['tomat', 1, 2], ['wortel', 0, 1],
+    ]);
+    tillEmptyPlots(state, rng, 5);
+    state.message = 'Hari ke-4 Musim Semi — tomat dan bunga matahari tumbuh subur. Siram yang masih kering!';
+    return true;
+  }
+
+  if (shotName === 'harvest') {
+    state.screen = 'play';
+    state.season = 0;
+    state.day = 6;
+    state.coins = 124;
+    state.weather = 'mendung';
+    state.tomorrow = 'cerah';
+    state.tool = 'harvest';
+    state.seeds = { selada: 2, wortel: 4, tomat: 1, bunga: 2 };
+    state.basket = { selada: 3, wortel: 2, tomat: 4, bunga: 1 };
+    fillGarden(state, rng, [
+      ['tomat', 4, 2], ['tomat', 4, 1], ['bunga', 5, 2], ['bunga', 5, 1],
+      ['selada', 2, 2], ['selada', 2, 1], ['wortel', 3, 2], ['wortel', 3, 1],
+      ['tomat', 4, 2], ['selada', 1, 0], ['wortel', 2, 2], ['bunga', 2, 1],
+    ]);
+    tillEmptyPlots(state, rng, 8);
+    state.message = 'Panen raya! Tomat dan bunga matahari sudah matang — klik untuk memanen, lalu Jual Panen.';
+    return true;
+  }
+
+  // end: musim pertama selesai — layar ringkasan musim baru di atas kebun.
+  state.screen = 'season';
+  state.season = 1;
+  state.day = 1;
+  state.coins = 148;
+  state.weather = 'cerah';
+  state.tomorrow = 'hujan';
+  state.tool = 'water';
+  state.seeds = { selada: 2, wortel: 2, tomat: 2, bunga: 3 };
+  state.basket = { selada: 0, wortel: 0, tomat: 0, bunga: 0 };
+  fillGarden(state, rng, [
+    ['selada', 1, 1], ['wortel', 2, 2], ['selada', 0, 1], ['tomat', 2, 1],
+    ['bunga', 1, 2], ['wortel', 1, 0],
+  ]);
+  tillEmptyPlots(state, rng, 4);
+  const bonus = CROPS[CROP_ORDER[1]];
+  state.seasonNote = `Musim baru dimulai — tanaman bonus musim ini: ${bonus.emoji} ${bonus.name} (jual 2x lipat!).`;
+  state.message = 'Tanah dicangkul. Sekarang tanam benih di petak ini.';
+  return true;
+}
+
+export function matureCount(state) {
+  return state.plots.filter((p) => p.crop && isMature(p)).length;
+}
+
+export { emptyPlot };

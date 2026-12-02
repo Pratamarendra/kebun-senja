@@ -1,68 +1,166 @@
-// Kebun Senja — every tuning number, crop, season and colour in one place.
-// The playfield is a fixed 1280x720 logical area; the renderer scales it
-// to the window, so no rule below depends on the screen size.
-export const FIELD = { width: 1280, height: 720 };
+// Kebun Senja — config.js
+// Satu tempat untuk semua angka dan aturan main yang bisa disetel:
+// ukuran layar, palet senja, daftar tanaman, musim, perkakas, dan ekonomi.
+// File lain (world, render, input) hanya membaca dari sini, jadi mengubah
+// aturan main cukup di sini tanpa menyentuh logika atau gambar.
 
-/** Fixed simulation step, in seconds. */
-export const STEP = 1 / 60;
+export const VIEW_WIDTH = 1280;
+export const VIEW_HEIGHT = 800;
 
-/** Four crops. days = days to mature when watered; bonusSeason names the
- * season that pays double for this crop, so planting is a real choice. */
-export const CROPS = {
-  lettuce:   { id: 'lettuce',   name: 'Selada',    emoji: '🥬', days: 2, seedCost: 3,  sell: 8,  bonusSeason: 'spring', color: '#5fbf4a', fruit: '#7ed957' },
-  carrot:    { id: 'carrot',    name: 'Wortel',    emoji: '🥕', days: 3, seedCost: 5,  sell: 14, bonusSeason: 'autumn', color: '#e07b39', fruit: '#ff8c42' },
-  tomato:    { id: 'tomato',    name: 'Tomat',     emoji: '🍅', days: 4, seedCost: 8,  sell: 24, bonusSeason: 'summer', color: '#d63c2f', fruit: '#ff5340' },
-  sunflower: { id: 'sunflower', name: 'Bunga Matahari', emoji: '🌻', days: 5, seedCost: 10, sell: 32, bonusSeason: 'summer', color: '#f2b705', fruit: '#ffd93b' },
-};
-export const CROP_ORDER = ['lettuce', 'carrot', 'tomato', 'sunflower'];
-
-/** Three seasons, 7 days each. The season's bonus crop sells for double. */
-export const SEASONS = [
-  { id: 'spring', name: 'Musim Semi',  days: 7, bonusCrop: 'lettuce',   sky: ['#ffd9a0', '#ffeecf'], hill: '#8fce6e' },
-  { id: 'summer', name: 'Musim Panas', days: 7, bonusCrop: 'sunflower', sky: ['#ffb877', '#ffe3a3'], hill: '#6db85a' },
-  { id: 'autumn', name: 'Musim Gugur', days: 7, bonusCrop: 'carrot',    sky: ['#f7a072', '#f9d976'], hill: '#c98f4e' },
-];
-export const DAYS_PER_SEASON = 7;
-export const SEASON_COUNT = 3;
 export const GOAL_COINS = 200;
 export const START_COINS = 30;
-export const START_SEEDS = { lettuce: 4, carrot: 3, tomato: 2, sunflower: 1 };
+export const DAYS_PER_SEASON = 7;
+export const SEASON_COUNT = 3;
+export const BED_ROWS = 4;
+export const BED_COLS = 6;
+export const WILT_AFTER_DRY_DAYS = 2;
+export const MAX_MOISTURE = 2;
 
-/** Weather: rain waters every plot, sun dries the soil, clouds are mild. */
-export const WEATHER = {
-  sunny:  { name: 'Cerah',  emoji: '☀️', dry: 35, rain: 0,  chance: 0.5 },
-  cloudy: { name: 'Mendung', emoji: '☁️', dry: 20, rain: 0,  chance: 0.25 },
-  rain:   { name: 'Hujan',  emoji: '🌧️', dry: 0,  rain: 70, chance: 0.25 },
+// Palet senja: langit hangat, tanah cokelat, rumput hijau lembut.
+export const PALETTE = {
+  skyTop: '#ffd9a0',
+  skyBottom: '#ffeecf',
+  header: '#fff6e3',
+  headerLine: '#e8b96f',
+  ink: '#4a3220',
+  inkSoft: '#7a5a3a',
+  soilDark: '#5d3a1e',
+  soil: '#7a4e28',
+  soilLight: '#96683a',
+  tilled: '#8a5a30',
+  plotEmpty: '#a97a48',
+  grass: '#8fbf6a',
+  grassDark: '#6da34e',
+  panel: '#fff8ea',
+  panelLine: '#e0a866',
+  accent: '#e07b39',
+  accentDark: '#b85c22',
+  green: '#4d9b47',
+  greenDark: '#357a33',
+  gold: '#f2b705',
+  blue: '#4aa8dd',
+  red: '#d94f3d',
 };
 
-/** Tools, in toolbar order. Keys 1-4 select them. */
-export const TOOLS = [
-  { id: 'hoe',     name: 'Cangkul',   emoji: '⛏️', key: '1', hint: 'Klik petak kosong untuk mencangkul tanah' },
-  { id: 'seed',    name: 'Benih',     emoji: '🌱', key: '2', hint: 'Pilih benih, klik petak yang sudah dicangkul' },
-  { id: 'water',   name: 'Siram',     emoji: '💧', key: '3', hint: 'Klik tanaman untuk menyiram (air bertahan antar hari)' },
-  { id: 'harvest', name: 'Panen',     emoji: '🧺', key: '4', hint: 'Klik tanaman matang untuk memanen' },
+// Tanaman: tiap tanaman punya jadwal tumbuh dan harga sendiri.
+// sellPrice = harga jual dasar per buah; musim bonus menggandakannya.
+export const CROPS = {
+  selada: {
+    id: 'selada',
+    name: 'Selada',
+    key: 'Q',
+    emoji: '🥬',
+    growDays: 2,
+    seedCost: 3,
+    sellPrice: 8,
+    leaf: '#79c94f',
+    leafDark: '#4f9e35',
+    fruit: '#a5e075',
+  },
+  wortel: {
+    id: 'wortel',
+    name: 'Wortel',
+    key: 'W',
+    emoji: '🥕',
+    growDays: 3,
+    seedCost: 5,
+    sellPrice: 14,
+    leaf: '#5fb84a',
+    leafDark: '#3e8f33',
+    fruit: '#f08a24',
+  },
+  tomat: {
+    id: 'tomat',
+    name: 'Tomat',
+    key: 'E',
+    emoji: '🍅',
+    growDays: 4,
+    seedCost: 8,
+    sellPrice: 24,
+    leaf: '#4da34a',
+    leafDark: '#357a33',
+    fruit: '#e0492f',
+  },
+  bunga: {
+    id: 'bunga',
+    name: 'Bunga Matahari',
+    key: 'R',
+    emoji: '🌻',
+    growDays: 5,
+    seedCost: 10,
+    sellPrice: 32,
+    leaf: '#6db84e',
+    leafDark: '#4a8f35',
+    fruit: '#f7c531',
+  },
+};
+
+export const CROP_ORDER = ['selada', 'wortel', 'tomat', 'bunga'];
+
+// Musim: nama, tanaman bonus musim itu, dan warna aksen kalendernya.
+export const SEASONS = [
+  { name: 'Semi', bonusCrop: 'selada', tint: '#7ec850', icon: '🌱' },
+  { name: 'Panas', bonusCrop: 'wortel', tint: '#f2a541', icon: '☀️' },
+  { name: 'Gugur', bonusCrop: 'bunga', tint: '#d97b4f', icon: '🍂' },
 ];
 
-/** Garden layout: 4 beds, each 3 columns x 2 rows of plots. */
-export const BEDS = { cols: 3, rows: 2, bedCols: 2, bedRows: 2, plotW: 112, plotH: 92, gapX: 10, gapY: 10, bedGapX: 26, bedGapY: 24, originX: 48, originY: 118 };
-export const PLOT_COUNT = 24;
+// Perkakas: urutan tombol 1-4.
+export const TOOLS = [
+  { id: 'hoe', name: 'Cangkul', key: '1', emoji: '⛏️', hint: 'Cangkul petak kosong' },
+  { id: 'seed', name: 'Benih', key: '2', emoji: '🌱', hint: 'Tanam benih terpilih' },
+  { id: 'water', name: 'Siram', key: '3', emoji: '💧', hint: 'Siram petak yang kering' },
+  { id: 'harvest', name: 'Panen', key: '4', emoji: '🧺', hint: 'Panen tanaman yang matang' },
+];
 
-/** Water: a plot needs at least this moisture at day's end to grow. */
-export const WATER_NEED = 25;
-export const WATER_PER_CAN = 60;
-/** A dry plant withers after this many dry days in a row. */
-export const WITHER_DAYS = 2;
-
-export const PALETTE = {
-  skyTop: '#ffd9a0', skyBottom: '#fff3d6',
-  fence: '#a9805a', path: '#e8c890', grass: '#79b657', grassDark: '#5da244',
-  soil: '#8a5a33', soilDry: '#b98a5e', soilWet: '#5e3d22', tilled: '#a06a3e',
-  panel: '#fff8e7', panelEdge: '#d9a05b', text: '#4a3220', muted: '#8a6d4f',
-  gold: '#f2b705', button: '#e07b39', buttonText: '#fff8e7',
-  ok: '#3e9e4d', bad: '#d63c2f',
+// Cuaca: hujan menyiram semua petak gratis; cerah mengeringkan tanah.
+export const WEATHERS = {
+  cerah: { label: 'Cerah', icon: '☀️', rain: false },
+  mendung: { label: 'Mendung', icon: '☁️', rain: false },
+  hujan: { label: 'Hujan', icon: '🌧️', rain: true },
 };
 
-export const FONT = '"Trebuchet MS", "Segoe UI", system-ui, sans-serif';
+// Geometri kebun: petak-petak bed di sisi kiri layar.
+export const GARDEN = {
+  x: 24,
+  y: 104,
+  plotW: 118,
+  plotH: 106,
+  gapX: 10,
+  gapY: 10,
+};
 
-/** Best-coins key, kept in this browser only. */
-export const BEST_KEY = 'kebun-senja.best';
+// Panel kanan: perkakas, toko benih, keranjang panen, tombol aksi.
+export const PANEL = {
+  x: 808,
+  y: 88,
+  w: 448,
+  toolsY: 128,
+  toolsH: 58,
+  shopY: 222,
+  shopRowH: 58,
+  basketY: 486,
+  buttonsY: 566,
+  buttonsH: 54,
+};
+
+export const MESSAGE_BAR = { x: 24, y: 716, w: 1232, h: 52 };
+
+// Benih awal di inventaris Mira.
+export const START_SEEDS = { selada: 3, wortel: 2, tomat: 2, bunga: 1 };
+
+export function cropByKey(key) {
+  return CROP_ORDER.map((id) => CROPS[id]).find((c) => c.key === key) ?? null;
+}
+
+export function seasonOf(state) {
+  return SEASONS[state.season] ?? SEASONS[0];
+}
+
+export function isBonusCrop(state, cropId) {
+  return seasonOf(state).bonusCrop === cropId;
+}
+
+export function sellValue(state, cropId) {
+  const crop = CROPS[cropId];
+  return isBonusCrop(state, cropId) ? crop.sellPrice * 2 : crop.sellPrice;
+}

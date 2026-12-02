@@ -1,109 +1,163 @@
-// Kebun Senja — keyboard and mouse. Clicks hit the overlay button first,
-// then the side panel (tools, seed shop, Sell, End Day), then the plots.
-// Keys: 1-4 tools, Q/W/E/R seeds, Space end day, H help, R restart.
-import { CROP_ORDER, TOOLS } from './config.js';
-import { useTool, buySeed, sellHarvest, endDay, newWorld, SCREEN_TITLE, SCREEN_PLAY, SCREEN_DAYEND, SCREEN_SEASONEND, SCREEN_GAMEOVER } from './world.js';
-import { hits } from './render.js';
-import { playSound } from './sound.js';
+// Kebun Senja — input.js
+// Semua masukan pemain: keyboard dan klik mouse. File ini menerjemahkan
+// tombol dan posisi klik menjadi aksi di world.js, lalu membunyikan suara
+// yang cocok. Posisi klik diubah dulu ke koordinat canvas 1280×800
+// (canvas bisa tampil lebih kecil di layar), dan zona kliknya diambil
+// dari render.js supaya sama persis dengan yang tergambar.
 
-function inside(x, y, r) {
-  return r && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+import { VIEW_HEIGHT, VIEW_WIDTH, cropByKey } from './config.js';
+import { computeZones } from './render.js';
+import { buySeed, dismissSeason, endDay, restartGame, sellBasket, startPlaying, useToolOnPlot } from './world.js';
+import { playClick, playCoins, playDeny, playHarvest, playPlant, playSeason, playWater } from './sound.js';
+
+function inside(zone, x, y) {
+  return zone && x >= zone.x && x <= zone.x + zone.w && y >= zone.y && y <= zone.y + zone.h;
 }
 
-export function attachInput(canvas, world, onAction) {
-  function toField(e) {
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: (e.clientX - rect.left) * (canvas.width / rect.width),
-      y: (e.clientY - rect.top) * (canvas.height / rect.height),
-    };
+function canvasPoint(canvas, event) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: ((event.clientX - rect.left) / rect.width) * VIEW_WIDTH,
+    y: ((event.clientY - rect.top) / rect.height) * VIEW_HEIGHT,
+  };
+}
+
+function plotOf(state, x, y) {
+  const zones = computeZones(state);
+  return zones.plots.find((z) => inside(z, x, y)) ?? null;
+}
+
+// Suara mengikuti hasil aksi: tanam/siram/panen/koin, atau "tidak bisa".
+function soundFor(state, before, action) {
+  if (action === 'sell') {
+    if (state.coins !== before.coins) playCoins();
+    else playDeny();
+    return;
   }
+  if (state.message !== before.message) {
+    if (action === 'plant') playPlant();
+    else if (action === 'water') playWater();
+    else if (action === 'harvest') playHarvest();
+    else playClick();
+  } else {
+    playDeny();
+  }
+}
 
-  canvas.addEventListener('mousemove', (e) => {
-    const p = toField(e);
-    world.mouseX = p.x; world.mouseY = p.y;
-    world.hoverPlot = -1;
-    if (world.screen === SCREEN_PLAY) {
-      for (let i = 0; i < hits.plots.length; i++) {
-        if (inside(p.x, p.y, hits.plots[i])) { world.hoverPlot = i; break; }
-      }
-    }
+export function attachInput(canvas, state, rng) {
+  canvas.addEventListener('mousemove', (event) => {
+    const p = canvasPoint(canvas, event);
+    const plot = plotOf(state, p.x, p.y);
+    state.hover = plot ? { row: plot.row, col: plot.col } : null;
   });
 
-  canvas.addEventListener('click', (e) => {
-    const p = toField(e);
-    world.mouseX = p.x; world.mouseY = p.y;
-    // Overlay button (title / day-end / season-end / game over).
-    if (world.screen !== SCREEN_PLAY && inside(p.x, p.y, hits.buttons.overlay)) {
-      if (world.screen === SCREEN_TITLE) { world.screen = SCREEN_PLAY; playSound('day'); }
-      else if (world.screen === SCREEN_DAYEND || world.screen === SCREEN_SEASONEND) { world.screen = SCREEN_PLAY; playSound('day'); }
-      else if (world.screen === SCREEN_GAMEOVER) { Object.assign(world, newWorld(world.seed)); world.screen = SCREEN_PLAY; }
-      onAction();
-      return;
-    }
-    if (world.screen !== SCREEN_PLAY) return;
-    // Side panel: tools.
-    for (const t of hits.tools) {
-      if (inside(p.x, p.y, t)) { world.tool = t.id; playSound('plant'); onAction(); return; }
-    }
-    // Side panel: seed shop (buy + select).
-    for (const c of hits.crops) {
-      if (inside(p.x, p.y, c)) {
-        if (world.selectedCrop === c.id && world.seeds[c.id] > 0) { world.tool = 'seed'; }
-        else if (buySeed(world, c.id)) playSound('coin');
-        else playSound('error');
-        onAction();
-        return;
-      }
-    }
-    // Sell and End Day buttons.
-    if (inside(p.x, p.y, hits.buttons.sell)) {
-      if (sellHarvest(world)) playSound('coin'); else playSound('error');
-      onAction(); return;
-    }
-    if (inside(p.x, p.y, hits.buttons.endday)) {
-      endDay(world); playSound('day'); onAction(); return;
-    }
-    // Plots.
-    for (let i = 0; i < hits.plots.length; i++) {
-      if (inside(p.x, p.y, hits.plots[i])) {
-        const ok = useTool(world, i);
-        if (ok) playSound(world.tool === 'water' ? 'water' : world.tool === 'harvest' ? 'harvest' : world.tool === 'hoe' ? 'hoe' : 'plant');
-        else playSound('error');
-        onAction();
-        return;
-      }
-    }
+  canvas.addEventListener('mouseleave', () => {
+    state.hover = null;
   });
 
-  window.addEventListener('keydown', (e) => {
-    if (e.repeat) return;
-    const k = e.key.toLowerCase();
-    if (k === ' ') {
-      e.preventDefault();
-      if (world.screen === SCREEN_PLAY) { endDay(world); playSound('day'); onAction(); }
-      else if (world.screen === SCREEN_DAYEND || world.screen === SCREEN_SEASONEND || world.screen === SCREEN_TITLE) {
-        world.screen = SCREEN_PLAY; onAction();
+  canvas.addEventListener('click', (event) => {
+    const p = canvasPoint(canvas, event);
+    handleClick(state, rng, p.x, p.y);
+  });
+
+  window.addEventListener('keydown', (event) => {
+    if (event.repeat) return;
+    handleKey(state, rng, event);
+  });
+}
+
+function handleClick(state, rng, x, y) {
+  const zones = computeZones(state);
+  // Layar overlay: hanya tombol utamanya yang bisa diklik.
+  if (state.screen === 'title' || state.screen === 'help' || state.screen === 'season' || state.screen === 'over') {
+    if (inside(zones.overlay, x, y)) {
+      playClick();
+      if (state.screen === 'title') startPlaying(state);
+      else if (state.screen === 'help') state.screen = 'play';
+      else if (state.screen === 'season') { dismissSeason(state); playSeason(); }
+      else restartGame(state, rng);
+    }
+    return;
+  }
+  if (state.screen !== 'play') return;
+
+  for (const zone of zones.tools) {
+    if (inside(zone, x, y)) {
+      state.tool = zone.tool;
+      state.message = `Perkakas ${zone.tool === 'hoe' ? 'Cangkul' : zone.tool === 'seed' ? 'Benih' : zone.tool === 'water' ? 'Siram' : 'Panen'} dipilih.`;
+      playClick();
+      return;
+    }
+  }
+  for (const zone of zones.seeds) {
+    if (inside(zone, x, y)) {
+      const before = { coins: state.coins, message: state.message };
+      if (state.seed === zone.crop && state.seeds[zone.crop] > 0) {
+        state.message = `Benih ${zone.crop} sudah terpilih — klik petak untuk menanam.`;
+        playClick();
+      } else {
+        buySeed(state, zone.crop);
+        if (state.coins !== before.coins) playCoins();
+        else playDeny();
       }
       return;
     }
-    if (world.screen !== SCREEN_PLAY) {
-      if (k === 'r' && world.screen === SCREEN_GAMEOVER) { Object.assign(world, newWorld(world.seed)); world.screen = SCREEN_PLAY; onAction(); }
-      if (k === 'enter' && world.screen === SCREEN_TITLE) { world.screen = SCREEN_PLAY; onAction(); }
-      return;
+  }
+  if (inside(zones.sell, x, y)) {
+    const before = { coins: state.coins, message: state.message };
+    sellBasket(state);
+    soundFor(state, before, 'sell');
+    return;
+  }
+  if (inside(zones.endDay, x, y)) {
+    endDay(state, rng);
+    if (state.screen === 'season' || state.screen === 'over') playSeason();
+    else playClick();
+    return;
+  }
+  const plot = zones.plots.find((z) => inside(z, x, y));
+  if (plot) {
+    const before = { coins: state.coins, message: state.message };
+    useToolOnPlot(state, plot.row, plot.col);
+    const action = state.tool === 'seed' ? 'plant' : state.tool === 'water' ? 'water' : state.tool === 'harvest' ? 'harvest' : 'hoe';
+    soundFor(state, before, action);
+  }
+}
+
+function handleKey(state, rng, event) {
+  const key = event.key.toLowerCase();
+  if (key === ' ') {
+    event.preventDefault();
+    if (state.screen === 'play') {
+      endDay(state, rng);
+      if (state.screen === 'season' || state.screen === 'over') playSeason();
+      else playClick();
     }
-    const tool = TOOLS.find((t) => t.key === k);
-    if (tool) { world.tool = tool.id; onAction(); return; }
-    const cropKeys = { q: 0, w: 1, e: 2, r: 3 };
-    if (k in cropKeys) {
-      world.selectedCrop = CROP_ORDER[cropKeys[k]];
-      world.tool = 'seed';
-      onAction();
-      return;
-    }
-    if (k === 'h') {
-      world.message = '1-4 perkakas · Q/W/E/R pilih benih · klik petak untuk memakai perkakas · Spasi akhiri hari.';
-      onAction();
-    }
-  });
+    return;
+  }
+  if (key === 'h') {
+    if (state.screen === 'play') state.screen = 'help';
+    else if (state.screen === 'help') state.screen = 'play';
+    playClick();
+    return;
+  }
+  if (key === 'enter' && state.screen === 'title') {
+    startPlaying(state);
+    playClick();
+    return;
+  }
+  if (state.screen !== 'play') return;
+  const toolKeys = { 1: 'hoe', 2: 'seed', 3: 'water', 4: 'harvest' };
+  if (toolKeys[key]) {
+    state.tool = toolKeys[key];
+    playClick();
+    return;
+  }
+  const crop = cropByKey(key.toUpperCase());
+  if (crop) {
+    state.seed = crop.id;
+    state.tool = 'seed';
+    state.message = `Benih ${crop.name} terpilih — klik petak yang sudah dicangkul.`;
+    playClick();
+  }
 }
